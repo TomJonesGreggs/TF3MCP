@@ -1,6 +1,6 @@
 {
 	"modId": "lua_bridge_ud",
-	"revision": 1,
+	"revision": 3,
 	"severityAdd": "None",
 	"severityRemove": "Warning",
 	"visible": true,

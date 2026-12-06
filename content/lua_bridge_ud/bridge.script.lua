@@ -170,6 +170,16 @@ local function readInbox()
 		if not G.seen then G.seen = true end
 		return false
 	end
+	-- a missing file loads as an empty table, and the game logs a "cannot open" warning each time. If there is no
+	-- inbox at the first read after a load (no client has written one yet), write an empty one so that the log
+	-- stays quiet until a client starts. Only at the first read: a client's inbox is never replaced later on.
+	if next(inbox) == nil then
+		if not G.seen then
+			G.seen = true
+			pcall(app.saveUserdata, UD_DIR, IN_NAME, { run = "", reqs = {} })
+		end
+		return false
+	end
 	if not G.seen then
 		G.seen, G.cliRun, G.lastId = true, inbox.run, maxId(inbox.reqs)
 		return false
