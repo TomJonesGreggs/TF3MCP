@@ -1,0 +1,39 @@
+# Lua Bridge (Userdata Edition) protocol
+
+Transport, message format, engine eval and security notes for the `lua_bridge_ud` mod. Client: `tools/bridge_cli.py`; MCP server: `tools/lua_bridge_mcp.py`.
+
+## Transport (Userdata Edition)
+
+From build 40444, mods in Transport Fever 3 have no file access (no `io`, `dofile` or `loadfile`), so the original transport (two JSON-lines files in `%TEMP%\tf3_bridge`) can't work. This edition carries the same JSON lines through the game's userdata functions, `app.loadUserdata(dir, name)` and `app.saveUserdata(dir, name, table)`, which read and write `<userdata>\<dir>\<name>.lua` as `function data() return { ... } end`. The game accepts only folders it knows: this edition uses `towns_industries` (the map editor's), i.e. `<Steam>\userdata\<id>\3493540\local\towns_industries\`.
+
+- **`lua_bridge_ud_in.lua`**, written by the client, atomically (a `.tmp` file, then a rename; retried while the game has the file open): `{ run = <client run id>, reqs = { { id = <n>, line = "<json request>" }, ... }, ackRun = <mod run id>, ack = <n> }`. `id` rises by one per request within a client run. Strings are written with decimal byte escapes for anything outside printable ASCII.
+- **`lua_bridge_ud_out.lua`**, written by the mod with `saveUserdata`: `{ run = <mod run id>, cli = <client run id it is serving>, seen = <highest request id taken>, resp = { { n = <n>, line = "<json response>" }, ... } }`.
+- **Once only.** The mod runs each request id once per client run. The first read after the game (re)loads runs nothing and only notes the highest id there, so requests left from before a reload never run twice. A new client `run` starts from its first request.
+- **Acknowledgements.** Answers stay in the outbox until the client writes `ackRun` = the mod's run and `ack` = the highest `n` it has read; the mod then drops them. The client drops requests with ids at or below `seen`. A new mod `run` in the outbox means the mod was reloaded: the client starts counting answers from zero.
+- **Polling.** The mod reads the inbox every 0.05 s while a client is active (for 5 s after the last message, or while requests are queued or engine answers pending) and every 0.5 s otherwise; it writes the outbox at most once a frame, when something changed. The client checks the outbox's size and time every 10 ms and re-reads a half-written outbox on its next check.
+- **One connection, many sessions.** One process (the MCP server or the CLI) holds `~/.config/lua-bridge-ud/bridge.lock`, created with an exclusive create and deleted on exit. Concurrent sessions are the client's business: it serializes them onto this connection and tells them apart with `context` (below); the mod knows nothing about sessions.
+- **Handshake.** The client sends `{"op":"hello","context":C}` about once a second until it sees the reply `{"op":"hello","context":C,"ok":true,"version":1,"run":<nonce>,"state":"gui","access":"restricted"|"full","build":...}`. Lines over 8 MiB are rejected; unparseable lines get an error response without `context`.
+- **Requests.** Every request has `op` and optionally `context`: any JSON value (the reference client uses `{"session":...,"seq":...}`), which the mod copies into the response untouched, success or error, and never interprets. There is no `id` field; correlate with `context`. Keep it small and shallow (the response encoder stops at depth 8). Decoded numbers are doubles, so integers above 2^53 do not round-trip. GUI responses come in request order; engine answers arrive when the engine has produced them, possibly after later GUI answers, so always correlate by `context`. Without `context` the response has none. The hello reply lists `states: ["gui","engine"]`.
+  - `ping` -> `{"op":"ping","ok":true,"time":<app seconds>}`
+  - `eval` with `code` (string) -> tries `return <code>` first, then `<code>` as statements. Optional `maxDepth` (default 6) and `maxItems` (default 500 per table). Success: `{"id","ok":true,"result":<JSON>,"ms":<n>,"log":[...]?,"truncated":true?}`; `log` holds `print` output (at most 100 lines of 1000 chars). Failure: `{"id","ok":false,"kind":"syntax"|"runtime","error":...,"traceback":...}`. Multiple return values become an array. Functions, userdata, cycles and over-deep tables become strings; results over 1 MiB are retried at depth 2 / 50 items and flagged `truncated`.
+  - `eval` with `"state":"engine"` runs the code in an engine Lua state instead (see the Engine eval section). `state` may be `"gui"` (default) or `"engine"`; anything else -> `unsupported_state`.
+  - anything else -> `{"ok":false,"error":"unknown_op: ..."}`.
+- **Eval environment.** One persistent table per game run, so `x = 1` is visible to the next eval. Setting `evalAccess` (mod option, default Restricted) runs request code in a table holding only a whitelist: `api`, `app`, `game`, the basic functions (`pairs`, `pcall`, `tostring`, `setmetatable`, ...), `math`, `string`, `table`, `bit32`, `coroutine`, the game's `debugPrint`/`toString`/`serializeStr`/`orderedPairs` helpers, and `os` reduced to `time, clock, date, difftime`. So `require`, `package`, `debug`, `load`, `io` and `os.getenv` are absent. It does NOT limit the game API: `app` and `api.cmd` can still quit the game, delete savegames and userdata files, or change the map. It is a guard against accidents, not a security boundary. Full gives `_G` through `__index`.
+- **Budgets.** At most 200 new requests taken per read of the inbox and about 4 ms of requests per frame (a single request always runs, even a slow one, so a long eval stalls that frame); queue capped at 1000 (`queue_full`). Idle, the mod reads one small file every 0.5 s.
+- **Resilience.** An inbox that can't be read counts as no client; 5 consecutive errors (a failed outbox write, for example) pause the bridge for 30 s.
+
+## Engine eval
+
+`eval` with `"state":"engine"` needs no files. The GUI side sends a script event named `LuaBridgeUdRequest` (`api.cmd.sendCommand(api.cmd.makeScriptingSendEventCmd("", "LuaBridgeUd", "LuaBridgeUdRequest", {seq, code, maxDepth, maxItems}))`); the mod's engine-side `handleEvent` hook evaluates it with the same evaluator the GUI uses and stores the answer under `responses[seq]` in the game script's shared state (the `GAME_SCRIPT` ECS component of `lua_bridge_ud::/lua_bridge_ud/bridge.gs`); each GUI frame the mod reads that state (about 17 us), replies with the request's `context`, and sends a `LuaBridgeUdAck` event so the engine deletes the stored answer. Facts that shape it:
+
+- Event subscriptions are by event NAME (`state:subscribeToEvent("LuaBridgeUdRequest")`, done by every engine state from its `update` and `handleEvent` hooks); the id (`LuaBridgeUd`) is only a label, and the first argument of `makeScriptingSendEventCmd` is `""` as in the base game.
+- Engine hooks receive `(userParams, state, ...)`; `state:get()`/`state:set()` is the shared table.
+- Round trip is about 440 ms (one simulation step plus handling). A request unanswered after 10 s fails with `engine_timeout`.
+- Results are capped at 256 KB (the shared state is saved with the game, so answers are acked and removed immediately); oversize results are retried at depth 2 and flagged `truncated`.
+- Which engine Lua state handles a request varies (the response carries `engineState`). Each state has its own environment and module caches, so variables set by one request are NOT reliably visible to the next, and a mod's module-level variables may exist in several copies. Eval in all states or in states holding a given module is not implemented.
+- The engine environment honours the same `evalAccess` setting as the GUI one.
+
+## Security
+
+While the mod is enabled, any program running as the user that can write to the bridge folder can run Lua in the game and, with Full access (or by escaping the restricted environment), that code is not limited. Enable it only while developing.
+

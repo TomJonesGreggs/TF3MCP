@@ -1,0 +1,19 @@
+{
+    "authors": [
+        {
+            "name": "sweetgiorni",
+            "role": "CREATOR"
+        },
+        {
+            "name": "TomJonesGreggs",
+            "role": "CONTRIBUTOR"
+        }
+    ],
+    "description": "Lets an external program run Lua inside the running game, so you can inspect game state, try out the game's Lua API and test mod changes from outside the game.\n\nA fork of Lua Bridge by sweetgiorni for game builds where mods have no file access (from build 40444). It carries the messages through the game's own userdata functions, in two files in the map editor's towns_industries folder. It can be installed beside the original.\n\nThis mod only provides the connection. You also need the client tools (a command line client and an MCP server) from https://github.com/TomJonesGreggs/TF3MCP (open source, GPL-3.0), where setup is explained. Not available on consoles.\n\nSecurity: while this mod is enabled, any program on your PC that can write to that folder can run Lua in your game. The option \"Lua access for requests\" defaults to Restricted, which hides parts of the Lua standard library from that code but is not a security boundary; Full removes the restriction. Enable the mod only while you are developing.",
+    "name": "Lua Bridge (Userdata Edition)",
+    "summary": "Lua Bridge for game builds without mod file access: runs Lua in the game from external tools.",
+    "tags": [
+        "Script Mod"
+    ],
+    "url": "https://github.com/TomJonesGreggs/TF3MCP"
+}
