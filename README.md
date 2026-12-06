@@ -22,7 +22,7 @@ Two files in `<Steam>\userdata\<your id>\3493540\local\towns_industries\`:
 - `lua_bridge_ud_in.lua`: requests, written by the client
 - `lua_bridge_ud_out.lua`: answers, written by the game
 
-The game reads and writes them with `app.loadUserdata` and `app.saveUserdata`, which only accept folders the game knows; `towns_industries` is one. Because it is the map editor's folder, the two files may show up in the map editor's list of saved towns and industries. They are harmless and can be deleted while the game is closed.
+The game reads and writes them with `app.loadUserdata` and `app.saveUserdata`, which only accept folders the game knows; `towns_industries` is one. If there is no request file when a save loads, the mod writes an empty one, so the game log shows a single "cannot open ... lua_bridge_ud_in.lua: No such file" warning on the first load and none after that. Because it is the map editor's folder, the two files may show up in the map editor's list of saved towns and industries. They are harmless and can be deleted while the game is closed.
 
 ## Security
 
@@ -60,7 +60,47 @@ uv run tools/lua_bridge_mcp.py --register-desktop    the "mcpServers" entry for 
 uv run tools/lua_bridge_mcp.py --register            a command-line registration command
 ```
 
-Paste the printed entry into your client's MCP configuration and restart the client. The server's name is `lua-bridge`, so if you used the original Lua Bridge before, replace its entry.
+Paste the printed entry into your client's MCP configuration and restart the client. The server's name is `lua-bridge`, so if you used the original Lua Bridge before, replace its entry (or see "Switching from the original Lua Bridge" below).
+
+### Claude Desktop
+
+1. Run `uv run tools/lua_bridge_mcp.py --register-desktop` from your copy of this repository. It prints an entry like:
+
+   ```json
+   {
+     "mcpServers": {
+       "lua-bridge": {
+         "command": "uv",
+         "args": ["run", "--script", "C:\\path\\to\\TF3MCP\\tools\\lua_bridge_mcp.py", "--stdio"]
+       }
+     }
+   }
+   ```
+
+2. In Claude Desktop open Settings (from the Claude menu or tray icon), go to the Developer tab and choose Edit Config. This opens `claude_desktop_config.json` (on Windows in `%APPDATA%\Claude\`). Merge the `lua-bridge` entry into its `mcpServers` section, keeping any other servers that are already there.
+3. Quit Claude Desktop completely (on Windows from the tray icon, not just the window) and start it again. The first start can take a few seconds while uv installs the server's dependencies.
+4. Load a save with the mod enabled and ask Claude to check the Lua bridge status. It should report `connected: true`, the game build and the `towns_industries` folder.
+
+### Claude Code
+
+Run the command that `uv run tools/lua_bridge_mcp.py --register` prints. It looks like:
+
+```
+claude mcp add --scope user lua-bridge -- uv run --script C:\path\to\TF3MCP\tools\lua_bridge_mcp.py --stdio
+```
+
+Then start a new Claude Code session; `claude mcp list` shows `lua-bridge`. If the original Lua Bridge is registered under the same name, remove it first with `claude mcp remove lua-bridge`.
+
+### Switching from the original Lua Bridge
+
+If the original Lua Bridge's server is already set up in your client, you can switch without editing any configuration: the client runs whatever is at the registered path.
+
+1. In the original bridge's `tools` folder, back up `lua_bridge_mcp.py` and `bridge_cli.py`.
+2. Copy this repository's `tools/lua_bridge_mcp.py`, `tools/bridge_cli.py` and `tools/ud_files.py` into that folder.
+3. Restart the client (fully quit Claude Desktop, or start a new Claude Code session).
+4. In the game, enable "Lua Bridge (Userdata Edition)" for your save and untick the original Lua Bridge, which cannot read its files on these builds.
+
+To go back, restore the two backed-up files and restart the client. The two editions use different ports (8765 and 8766), so a background server left over from the original does not get in the way.
 
 Tools it offers:
 
