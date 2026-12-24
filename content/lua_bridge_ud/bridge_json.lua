@@ -1,6 +1,6 @@
 -- JSON for the bridge. Written for Lua 5.2 (no utf8 library, no integer division, no bitwise operators).
 --   decode(text)       -> value | nil, errorMessage       (JSON null decodes to json.null)
---   encode(value,opts) -> text | nil, "too_large"          opts: maxDepth (6), maxItems (500), maxBytes (1048576)
+--   encode(value,opts) -> text | nil, "too_large" or "encode_error: ..."   opts: maxDepth (6), maxItems (500), maxBytes (1048576)
 --   raw(text)          -> a value the encoder copies in verbatim (text must already be valid JSON)
 -- Game values that JSON cannot represent (functions, userdata, cycles, depth/size limits) become strings.
 
@@ -169,7 +169,9 @@ end
 
 local function number(n)
 	if n ~= n or n == math.huge or n == -math.huge then return "null" end
-	if n == math.floor(n) and math.abs(n) < 2 ^ 53 then return string.format("%d", n) end
+	if n == 0 then return "0" end -- also for -0
+	-- %.0f, not %d: Lua 5.2 refuses %d for numbers beyond 32 bits
+	if n == math.floor(n) and math.abs(n) < 2 ^ 53 then return string.format("%.0f", n) end
 	return string.format("%.14g", n)
 end
 
@@ -251,7 +253,7 @@ function M.encode(value, opts)
 	local ok, err = pcall(enc, value, 0)
 	if not ok then
 		if err == overflow then return nil, "too_large" end
-		error(err, 0)
+		return nil, "encode_error: " .. tostring(err)
 	end
 	return table.concat(out)
 end

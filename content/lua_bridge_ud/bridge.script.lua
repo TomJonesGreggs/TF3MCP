@@ -116,7 +116,7 @@ local function respond(obj, context)
 	if context ~= nil then obj.context = context end
 	local text, err = json.encode(obj, { maxDepth = 8, maxItems = 1000, maxBytes = MAX_RESULT + 65536 })
 	if not text then
-		text = json.encode({ ok = false, error = "response_too_large (" .. tostring(err) .. ")", context = context })
+		text = json.encode({ ok = false, error = (err == "too_large" and "response_too_large" or "response_failed (" .. tostring(err) .. ")"), context = context })
 	end
 	G.outN = G.outN + 1
 	G.out[#G.out + 1] = { n = G.outN, line = text }
@@ -452,7 +452,6 @@ end
 
 function script.handleEvent(userParams, state, src, id, name, param)
 	pcall(function()
-		subscribe(state)
 		if (name ~= REQUEST_NAME and name ~= ACK_NAME) or type(param) ~= "table" or param.seq == nil then return end
 		local key = tostring(param.seq)
 		local t = state:get() or {}
